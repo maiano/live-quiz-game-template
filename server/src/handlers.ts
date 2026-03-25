@@ -26,6 +26,8 @@ import {
 } from "./message-parser.js";
 import type { Game, User } from "./types.js";
 
+const RESULT_DELAY_MS = 3000;
+
 type HandlerContext = {
 	ws: WebSocket;
 	users: Map<string, User>;
@@ -56,6 +58,13 @@ function findPlayerGame(
 }
 
 function resolveAndAdvance(game: Game): void {
+	if (game.questionResolved) return;
+	game.questionResolved = true;
+
+	if (game.questionTimer) {
+		clearTimeout(game.questionTimer);
+		game.questionTimer = undefined;
+	}
 	const results = resolveQuestion(game);
 
 	if (results.length === 0) return;
@@ -70,6 +79,7 @@ function resolveAndAdvance(game: Game): void {
 	});
 
 	setTimeout(() => {
+		if (game.status !== "in_progress") return;
 		const hasMore = advanceQuestion(game);
 
 		if (hasMore) {
@@ -88,18 +98,27 @@ function resolveAndAdvance(game: Game): void {
 				scoreboard: getScoreboard(game),
 			});
 		}
-	}, 3000);
+	}, RESULT_DELAY_MS);
 }
 
 function scheduleQuestionTimer(game: Game): void {
+	if (game.questionTimer) {
+		clearTimeout(game.questionTimer);
+	}
+
 	const question = game.questions[game.currentQuestion];
 
 	game.questionTimer = setTimeout(() => {
-		resolveAndAdvance(game);
+		if (game.status === "in_progress" && !game.questionResolved) {
+			resolveAndAdvance(game);
+		}
 	}, question.timeLimitSec * 1000);
 }
 
-export function handleReg(data: unknown, { ws, users }: HandlerContext): void {
+export function handleReg(
+	data: unknown,
+	{ ws, users, games }: HandlerContext,
+): void {
 	const { name, password } = parseRegData(data);
 
 	const existing = users.get(name);
@@ -116,6 +135,13 @@ export function handleReg(data: unknown, { ws, users }: HandlerContext): void {
 		}
 
 		existing.ws = ws;
+
+		for (const game of games.values()) {
+			const player = game.players.find((p) => p.index === existing.index);
+			if (player) {
+				player.ws = ws;
+			}
+		}
 		sendToSocket(ws, "reg", {
 			name: existing.name,
 			index: existing.index,
@@ -163,7 +189,12 @@ export function handleJoinGame(
 	const game = [...games.values()].find((g) => g.code === code.toUpperCase());
 	if (!game) throw new GameNotFoundError();
 
-	addPlayerToGame(game, user);
+	const existingPlayer = game.players.find((p) => p.index === user.index);
+	if (existingPlayer) {
+		existingPlayer.ws = user.ws;
+	} else {
+		addPlayerToGame(game, user);
+	}
 
 	sendToUser(user, "game_joined", { gameId: game.id });
 
@@ -228,25 +259,10 @@ export function handleDisconnect(
 	const { wasInGame, shouldResolve } = removePlayerFromGame(game, user.index);
 	if (!wasInGame) return;
 
-	if (game.status === "waiting") {
-		broadcastToGame(game, "update_players", buildPlayersList(game));
-		return;
-	}
+	broadcastToGame(game, "update_players", buildPlayersList(game));
 
-	if (game.status === "in_progress") {
-		broadcastToGame(game, "update_players", buildPlayersList(game));
-
-		if (shouldResolve) {
-			resolveAndAdvance(game);
-		}
-
-		if (game.players.length === 0) {
-			if (game.questionTimer) {
-				clearTimeout(game.questionTimer);
-				game.questionTimer = undefined;
-			}
-			game.status = "finished";
-		}
+	if (shouldResolve) {
+		resolveAndAdvance(game);
 	}
 }
 

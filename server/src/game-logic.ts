@@ -75,6 +75,9 @@ export function submitAnswer(
 ): void {
 	if (game.status !== "in_progress") throw new GameNotInProgressError();
 
+	if (game.questionResolved)
+		throw new ValidationError("Question already resolved");
+
 	if (questionIndex !== game.currentQuestion) {
 		throw new ValidationError("Answer is for wrong question");
 	}
@@ -113,6 +116,11 @@ export type PlayerResult = {
 export function resolveQuestion(game: Game): PlayerResult[] {
 	if (game.questionResolved) return [];
 	game.questionResolved = true;
+
+	if (game.questionTimer) {
+		clearTimeout(game.questionTimer);
+		game.questionTimer = undefined;
+	}
 
 	if (game.questionTimer) {
 		clearTimeout(game.questionTimer);
@@ -186,6 +194,12 @@ export function removePlayerFromGame(
 
 	game.players = game.players.filter((p) => p.index !== playerId);
 	game.playerAnswers.delete(playerId);
+
+	if (game.players.length === 0 && game.status === "in_progress") {
+		if (game.questionTimer) clearTimeout(game.questionTimer);
+		game.status = "finished";
+		return { wasInGame: true, shouldResolve: false };
+	}
 
 	const shouldResolve =
 		game.status === "in_progress" &&
