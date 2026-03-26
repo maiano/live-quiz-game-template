@@ -85,6 +85,9 @@ export function submitAnswer(
 	const player = game.players.find((p) => p.index === playerId);
 	if (!player) throw new ValidationError("Player not in game");
 
+	if (player.index === game.hostId)
+		throw new ValidationError("Host cannot answer");
+
 	const question = game.questions[game.currentQuestion];
 	if (answerIndex < 0 || answerIndex >= question.options.length) {
 		throw new ValidationError("Invalid answer index");
@@ -115,7 +118,6 @@ export type PlayerResult = {
 
 export function resolveQuestion(game: Game): PlayerResult[] {
 	if (game.questionResolved) return [];
-	game.questionResolved = true;
 
 	if (game.questionTimer) {
 		clearTimeout(game.questionTimer);
@@ -181,8 +183,14 @@ export function getScoreboard(
 }
 
 export function allPlayersAnswered(game: Game): boolean {
-	if (game.players.length === 0) return false;
-	return game.players.every((p) => game.playerAnswers.has(p.index));
+	const playersWhoMustAnswer = game.players.filter(
+		(p) => p.index !== game.hostId,
+	);
+	if (playersWhoMustAnswer.length === 0) return false;
+	const result = playersWhoMustAnswer.every((p) =>
+		game.playerAnswers.has(p.index),
+	);
+	return result;
 }
 
 export function removePlayerFromGame(

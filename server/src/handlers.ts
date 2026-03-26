@@ -59,15 +59,16 @@ function findPlayerGame(
 
 function resolveAndAdvance(game: Game): void {
 	if (game.questionResolved) return;
+
+	const results = resolveQuestion(game);
+	if (results.length === 0) return;
+
 	game.questionResolved = true;
 
 	if (game.questionTimer) {
 		clearTimeout(game.questionTimer);
 		game.questionTimer = undefined;
 	}
-	const results = resolveQuestion(game);
-
-	if (results.length === 0) return;
 
 	const questionIndex = game.currentQuestion;
 	const correctIndex = game.questions[questionIndex].correctIndex;
@@ -81,7 +82,6 @@ function resolveAndAdvance(game: Game): void {
 	setTimeout(() => {
 		if (game.status !== "in_progress") return;
 		const hasMore = advanceQuestion(game);
-
 		if (hasMore) {
 			const q = game.questions[game.currentQuestion];
 			broadcastToGame(game, "question", {
@@ -91,7 +91,6 @@ function resolveAndAdvance(game: Game): void {
 				options: q.options,
 				timeLimitSec: q.timeLimitSec,
 			});
-
 			scheduleQuestionTimer(game);
 		} else {
 			broadcastToGame(game, "game_finished", {
@@ -173,6 +172,13 @@ export function handleCreateGame(
 	const game = createGame(user.index, questions, games);
 	games.set(game.id, game);
 
+	game.players.push({
+		name: user.name,
+		index: user.index,
+		score: 0,
+		ws: user.ws,
+	});
+
 	sendToUser(user, "game_created", {
 		gameId: game.id,
 		code: game.code,
@@ -239,7 +245,6 @@ export function handleAnswer(
 	submitAnswer(game, user.index, questionIndex, answerIndex);
 
 	sendToUser(user, "answer_accepted", { questionIndex });
-
 	if (allPlayersAnswered(game)) {
 		resolveAndAdvance(game);
 	}
